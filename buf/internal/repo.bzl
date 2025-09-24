@@ -21,6 +21,8 @@ _DOC = """
 [Setup Gazelle](https://github.com/bazelbuild/bazel-gazelle#setup) to use this rule.
 
 For more info please refer to the [`buf_dependencies` section](https://docs.buf.build/build-systems/bazel#buf-dependencies) of the docs.
+
+If `source_path` is provided, the rule skips `buf export` and uses the files from that directory instead.
 """
 
 def _executable_extension(ctx):
@@ -40,19 +42,34 @@ def _valid_pin(pin):
 
     return True
 
+def _copy_tree_posix(ctx, src_dir, dst_dir):
+    # POSIX: copy all contents (including dotfiles) from src to dst.
+    # The '/.' suffix expands to "contents of".
+    res = ctx.execute(
+        ["/bin/sh", "-c", "cp -R \"${SRC}\"/. \"${DST}\""],
+        environment = {"SRC": str(src_dir), "DST": str(dst_dir)},
+        quiet = False,
+    )
+    if res.return_code != 0:
+        fail("copy failed with code: {}, error: {}".format(res.return_code, res.stderr))
+
 def _buf_dependencies_impl(ctx):
     buf = ctx.path(Label("@{}//:buf{}".format(ctx.attr.toolchain_repo, _executable_extension(ctx))))
 
-    for pin in ctx.attr.modules:
-        if not _valid_pin(pin):
-            fail("failed to parse dep should be in the form of <remote>/<owner>/<repo>:<commit>")
+    if ctx.attr.source_path:
+        # Use locally provided sources instead of calling `buf export`.
+        _copy_tree_posix(ctx, ctx.path(ctx.attr.source_path), ctx.path(""))
+    else:
+        for pin in ctx.attr.modules:
+            if not _valid_pin(pin):
+                fail("failed to parse dep should be in the form of <remote>/<owner>/<repo>:<commit>")
 
-        res = ctx.execute(
-            [buf, "export", pin, "--exclude-imports", "--output", ctx.path("")],
-            quiet = False,
-        )
-        if res.return_code != 0:
-            fail("failed with code: {}, error: {}".format(res.return_code, res.stderr))
+            res = ctx.execute(
+                [buf, "export", pin, "--exclude-imports", "--output", ctx.path("")],
+                quiet = False,
+            )
+            if res.return_code != 0:
+                fail("failed with code: {}, error: {}".format(res.return_code, res.stderr))
 
     ctx.file("WORKSPACE", "workspace(name = \"{name}\")".format(name = ctx.name), executable = False)
 
@@ -92,5 +109,10 @@ buf_dependencies = repository_rule(
             default = "rules_buf_toolchains",
             doc = "The name of the rules_buf_toolchain repo. This is only needed the name of `rules_buf_toolchains` rule was modified.",
         ),
+        "source_path": attr.string(
+            default = "",
+            doc = "Optional absolute or workspace-relative directory of pre-exported proto sources. If set, `buf export` is skipped.",
+        ),
     },
 )
+git 
